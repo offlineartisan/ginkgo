@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Branchless 64-bit SWAR bit-reversal (`rev64_swar` + shift), proved exact against
+//! `@rattle_dsp_proofs//dsp_core`'s universal `bitrev` specification (Regime A).
+
+pub use dsp_core::bitrev_u32;
+
+ghost { from native.List use get_or };
+
+/// Branchless 6-step SWAR bit-reversal of a 64-bit unsigned integer.
+/// Proved exact: `result ≡ bitrev 64 x` for all `x : u64`.
+#[inline(always)]
+pub fn rev64_swar(x: u64) -> u64
+    ensures { result ≡ specs.bitrev 64 x }
+{
+    let m1: u64 = 0x5555_5555_5555_5555_u64;
+    let m2: u64 = 0x3333_3333_3333_3333_u64;
+    let m4: u64 = 0x0f0f_0f0f_0f0f_0f0f_u64;
+    let m8: u64 = 0x00ff_00ff_00ff_00ff_u64;
+    let m16: u64 = 0x0000_ffff_0000_ffff_u64;
+    let x1 = ((x & m1) << 1) | ((x >> 1) & m1);
+    let x2 = ((x1 & m2) << 2) | ((x1 >> 2) & m2);
+    let x3 = ((x2 & m4) << 4) | ((x2 >> 4) & m4);
+    let x4 = ((x3 & m8) << 8) | ((x3 >> 8) & m8);
+    let x5 = ((x4 & m16) << 16) | ((x4 >> 16) & m16);
+    (x5 << 32) | (x5 >> 32)
+}
+
+/// Branchless `w`-bit reversal using 64-bit SWAR and a single right shift (`w <= 62`).
+/// Exact match with `ginkgo_base::bit_rev_div_base(x, w)` and `dsp_core::specs.bitrev w x`.
+#[inline(never)]
+pub fn bit_rev_swar_opt(x: u64, w: u32) -> u64
+    requires { w ≤ 62 }
+    ensures { result ≡ specs.bitrev w x }
+{
+    if w == 0 {
+        0
+    } else {
+        rev64_swar(x) >> (64 - w)
+    }
+}
+
+/// Write `bit_rev_swar_opt(k, w)` for every `k` in `0..out.len()`.
+#[inline(never)]
+pub fn bit_rev_perm_opt(out: &mut [u64], w: u32)
+    requires { (w ≤ 24) × (length out.old ≤ 2 ^ w) }
+    ensures {
+        (length out.new ≡ length out.old)
+        × ((j : ℕ) → j < length out.new → get_or out.new j 0 ≡ specs.bitrev w j)
+    }
+{
+    let n = out.len();
+    let mut k: usize = 0;
+    'perm_loop: while k < n {
+        out[k] = bit_rev_swar_opt(k as u64, w);
+        k += 1;
+    }
+}
+
+#[test]
+fn test_bit_rev_swar_opt()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(rev64_swar(0), 0);
+    assert_eq!(rev64_swar(1), 0x8000_0000_0000_0000_u64);
+    assert_eq!(rev64_swar(0x8000_0000_0000_0000_u64), 1);
+    assert_eq!(rev64_swar(0x0123_4567_89ab_cdef_u64), 0xf7b3_d591_e6a2_c480_u64);
+    assert_eq!(bit_rev_swar_opt(0, 0), 0);
+    assert_eq!(bit_rev_swar_opt(0, 1), 0);
+    assert_eq!(bit_rev_swar_opt(1, 1), 1);
+    assert_eq!(bit_rev_swar_opt(0b0011, 4), 0b1100);
+    assert_eq!(bit_rev_swar_opt(0b0101_1010, 8), 0b0101_1010);
+    assert_eq!(bit_rev_swar_opt(0x1, 16), 0x8000);
+    assert_eq!(bit_rev_swar_opt(0x2a5, 10), bitrev_u32(10, 0x2a5) as u64);
+    assert_eq!(bit_rev_swar_opt(bit_rev_swar_opt(0x12345, 20), 20), 0x12345);
+}

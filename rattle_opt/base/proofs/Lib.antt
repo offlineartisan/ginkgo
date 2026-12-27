@@ -1,0 +1,120 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.dsp_core.specs use bitrev
+from Rattle.dsp_core.specs.Lemmas.R2cFftAlgebra use test_bit_bitrev
+from Rattle.ginkgo_base.crate.needs use
+    bit_rev_div_base-returns-goal,
+    bit_rev_div_base-rev_loop-init-goal,
+    bit_rev_div_base-rev_loop-preserved-goal,
+    bit_rev_perm_base-perm_loop-preserved-goal
+from RattleGenerated.Prelude use ◌⊎◌
+from native.Bits use
+    eq_of_test_bit-eq, one-test_bit, test_bit, test_bit-bit_and, test_bit-bit_or,
+    test_bit-div-two-pow, test_bit-mul-two-pow, two-pow-lt-two-pow, zero-test_bit
+from native.Bool use eqb, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use elements, get_elem?-eq-get_or, get_or, length, lengths, set
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, with_powers, with_elements)
+
+pub pow2_lt_iff : (a b : ℕ) → 2 ^ a < 2 ^ b → a < b
+pow2_lt_iff a b h =
+    let not_le : ¬ (b ≤ a) = λ hba.
+        let cases : (b < a) ⊎ (b ≡ a) = grind only (hba) in
+        let m : 2 ^ b ≤ 2 ^ a =
+            elim cases
+                [ inl lt ↦ omega only (two-pow-lt-two-pow b a lt)
+                | inr eq ↦ grind only (eq) ] in
+        omega only (h, m) in
+    omega only (not_le)
+
+pub bit_rev_div_step_test_bit : (x w k rev i : ℕ)
+    → k < w
+    → test_bit rev i ≡ (leb (w - k) i && ltb i w && test_bit x (w - 1 - i))
+    → test_bit (bit_or rev (bit_and (x / 2 ^ k) 1 * (2 ^ (w - k) / 2))) i
+      ≡ (leb (w - suc k) i && ltb i w && test_bit x (w - 1 - i))
+bit_rev_div_step_test_bit x w k rev i hkw hrev =
+    let bwd_eq : 2 ^ (w - k) / 2 ≡ 2 ^ (w - suc k) =
+        let hw : w - k ≡ suc (w - suc k) = omega only (hkw) in
+        ap (λ n. 2 ^ n / 2) hw ∙ omega in
+    let hor = test_bit-bit_or rev (bit_and (x / 2 ^ k) 1 * 2 ^ (w - suc k)) i in
+    let hmul = test_bit-mul-two-pow (w - suc k) (bit_and (x / 2 ^ k) 1) i in
+    let hand = test_bit-bit_and (x / 2 ^ k) 1 (i - (w - suc k)) in
+    let hone = one-test_bit (i - (w - suc k)) in
+    let hdiv = test_bit-div-two-pow k x (i - (w - suc k)) in
+    let h_eq_k : i ≡ w - suc k → k + (i - (w - suc k)) ≡ w - 1 - i = λ he. omega only (hkw, he) in
+    let h_eq_0 : i ≡ w - suc k → i - (w - suc k) ≡ 0 = λ he. omega only (he) in
+    let h_lhs : test_bit (bit_or rev (bit_and (x / 2 ^ k) 1 * 2 ^ (w - suc k))) i
+                ≡ (test_bit rev i
+                   || (leb (w - suc k) i
+                       && (test_bit x (k + (i - (w - suc k))) && eqb (i - (w - suc k)) 0))) =
+        grind only (hor, hmul, hand, hone, hdiv) in
+    ap (λ b. test_bit (bit_or rev (bit_and (x / 2 ^ k) 1 * b)) i) bwd_eq
+    ∙ h_lhs
+    ∙ grind only (hrev, h_eq_k, h_eq_0, hkw,
+                  ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff, leb-eq-false_iff)
+
+pub bit_rev_div_base-rev_loop-init {𝓁} : bit_rev_div_base-rev_loop-init-goal {𝓁}
+bit_rev_div_base-rev_loop-init known =
+    let h1 : known.size.result ≡ 2 ^ known.args.w =
+        let h_lt : 2 ^ known.args.w < 2 ^ 64 =
+            two-pow-lt-two-pow known.args.w 64 (omega only (known.requires)) in
+        grind only (known.size.is, h_lt) in
+    let hb : known.bwd.result ≡ 2 ^ (known.args.w - 0) / 2 =
+        known.bwd.is ∙ ap (λ s. s / 2) h1 ∙ ap (λ n. 2 ^ n / 2) omega in
+    let ht : (i : ℕ) → test_bit 0 i ≡ (leb (known.args.w - 0) i && ltb i known.args.w && test_bit known.args.x (known.args.w - 1 - i)) =
+        λ i. zero-test_bit i ∙ sym (grind only (ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff, leb-eq-false_iff)) in
+    (omega, h1, refl, hb, ht)
+
+pub bit_rev_div_base-rev_loop-preserved {𝓁} : bit_rev_div_base-rev_loop-preserved-goal {𝓁}
+bit_rev_div_base-rev_loop-preserved known =
+    let hinv = known.rev_loop.invariant in
+    let hlt_p : 2 ^ known.rev_loop.k < 2 ^ known.args.w =
+        rw (hinv.2, hinv.1) at known.rev_loop-test.is in
+    let hkw : known.rev_loop.k < known.args.w = pow2_lt_iff known.rev_loop.k known.args.w hlt_p in
+    let hfwd : known.fwd.result ≡ 2 ^ suc known.rev_loop.k =
+        known.fwd.is ∙ ap (λ f. f * 2) hinv.2 ∙ omega in
+    let hbwd : known.bwd-2.result ≡ 2 ^ (known.args.w - suc known.rev_loop.k) / 2 =
+        let hw : known.args.w - known.rev_loop.k ≡ suc (known.args.w - suc known.rev_loop.k) =
+            omega only (hkw) in
+        known.bwd-2.is ∙ ap (λ b. b / 2) hinv.3 ∙ ap (λ n. 2 ^ n / 2 / 2) hw ∙ omega in
+    let hk_eq : known.k.result ≡ suc known.rev_loop.k = omega only (known.k.is) in
+    (omega only (hkw, known.k.is), hinv.1, rw (sym hk_eq) at hfwd, rw (sym hk_eq) at hbwd,
+     λ i.
+        let he_mul : known.bit.result * known.rev_loop.bwd
+                     ≡ bit_and (known.args.x / 2 ^ known.rev_loop.k) 1 * (2 ^ (known.args.w - known.rev_loop.k) / 2) =
+            grind only (known.bit.is, hinv.2, hinv.3) in
+        let he_rev : known.rev.result
+                     ≡ bit_or known.rev_loop.rev (bit_and (known.args.x / 2 ^ known.rev_loop.k) 1 * (2 ^ (known.args.w - known.rev_loop.k) / 2)) =
+            grind only (known.rev.is, he_mul) in
+        rw (sym hk_eq) at (ap (λ r. test_bit r i) he_rev
+            ∙ bit_rev_div_step_test_bit known.args.x known.args.w known.rev_loop.k known.rev_loop.rev i hkw (hinv.4 i)))
+
+pub bit_rev_div_base-returns {𝓁} : bit_rev_div_base-returns-goal {𝓁}
+bit_rev_div_base-returns known =
+    let hinv = known.rev_loop.invariant in
+    let hge : 2 ^ known.args.w ≤ 2 ^ known.rev_loop.k =
+        rw (hinv.2, hinv.1) at known.rev_loop-test.is in
+    let hkw_eq : known.rev_loop.k ≡ known.args.w =
+        let nlt : ¬ (known.rev_loop.k < known.args.w) =
+            λ lt. omega only (hge, two-pow-lt-two-pow known.rev_loop.k known.args.w lt) in
+        omega only (hinv.0, nlt) in
+    eq_of_test_bit-eq known.rev_loop.rev (bitrev known.args.w known.args.x) (λ i.
+        let h1 = hinv.4 i in
+        let h2 = test_bit_bitrev known.args.w known.args.x i in
+        grind only (h1, h2, hkw_eq, leb-eq-true_iff))
+
+pub bit_rev_perm_base-perm_loop-preserved {𝓁} : bit_rev_perm_base-perm_loop-preserved-goal {𝓁}
+bit_rev_perm_base-perm_loop-preserved known =
+    let hinv = known.perm_loop.invariant in
+    (omega, hinv.1, grind (lengths),
+     λ j hj.
+        let hcases : (j < known.perm_loop.k) ⊎ (j ≡ known.perm_loop.k) = omega only (hj, known.k.is) in
+        elim hcases
+            [ inl lt ↦ grind (elements, hinv.3 j lt)
+            | inr eq ↦ grind (elements, known.bit_rev_div_base-out.ensures.value, eq) ])

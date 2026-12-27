@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.dsp_core.specs use bitrev
+from Rattle.ginkgo_opt.crate.given use bit_rev_perm_opt-given
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub bit_rev_perm_opt {𝓁} : bit_rev_perm_opt-given {𝓁, _}
+bit_rev_perm_opt = record {
+  perm_loop = λ now.
+    (now.k ≤ now.n)
+    × (now.n ≡ length now.args.out.old)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((j : ℕ) → j < now.k → get_or now.out.old j 0 ≡ bitrev now.args.w j);
+  perm_loop-measure = λ now. now.n - now.k;
+}

@@ -1,0 +1,254 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.dsp_core.specs use bitrev
+from Rattle.dsp_core.specs.Lemmas.R2cFftAlgebra use test_bit_bitrev
+from Rattle.ginkgo_opt.crate.needs use
+    bit_rev_perm_opt-perm_loop-preserved-goal,
+    bit_rev_swar_opt-returns-goal,
+    rev64_swar-returns-goal
+from native.Bits use
+    bit_or-lt-two-pow, eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or,
+    test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit_def,
+    test_bit_of_lt-two-pow, two-pow-pos
+from native.Bool use eqb, leb, leb-eq-false_iff, leb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use elements, get_elem?-eq-get_or, get_or, length, lengths, set
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, with_powers, with_elements)
+
+abbrev pub bool_eq : Bool → Bool → Bool
+bool_eq true true = true
+bool_eq false false = true
+bool_eq _ _ = false
+
+pub bool_eq_sound : (a b : Bool) → bool_eq a b ≡ true → a ≡ b
+bool_eq_sound true true _ = refl
+bool_eq_sound false false _ = refl
+bool_eq_sound true false h = absurd (grind only (h))
+bool_eq_sound false true h = absurd (grind only (h))
+
+abbrev pub check_mask : ℕ → ℕ → ℕ → Bool
+check_mask _ _ zero = true
+check_mask mask k (suc n) =
+    bool_eq (eqb (mask / 2 ^ n % 2) 1) (eqb (n / k % 2) 0) && check_mask mask k n
+
+pub check_mask_sound : (mask k n i : ℕ)
+    → check_mask mask k n ≡ true
+    → i < n
+    → test_bit mask i ≡ eqb (i / k % 2) 0
+check_mask_sound _ _ zero i _ hi = absurd (omega only (hi))
+check_mask_sound mask k (suc n) i hc hi =
+    let hpair : (bool_eq (eqb (mask / 2 ^ n % 2) 1) (eqb (n / k % 2) 0) ≡ true)
+                × (check_mask mask k n ≡ true) = grind only (hc) in
+    let hcases : (i < n) ⊎ (i ≡ n) = omega only (hi) in
+    elim hcases
+        [ inl lt ↦ check_mask_sound mask k n i hpair.1 lt
+        | inr eq ↦
+            rw eq (test_bit_def mask n ∙ bool_eq_sound (eqb (mask / 2 ^ n % 2) 1) (eqb (n / k % 2) 0) hpair.0) ]
+
+pub mask_prop_of_check : (k mask : ℕ)
+    → mask < 2 ^ 64
+    → check_mask mask k 64 ≡ true
+    → (i : ℕ) → test_bit mask i ≡ (ltb i 64 && eqb (i / k % 2) 0)
+mask_prop_of_check k mask hm hc i =
+    let hcases : (i < 64) ⊎ (64 ≤ i) = omega in
+    elim hcases
+        [ inl lt ↦
+            let h1 = check_mask_sound mask k 64 i hc lt in
+            let hlt : ltb i 64 ≡ true = (ltb-eq-true_iff i 64).1 lt in
+            h1 ∙ sym (ap (λ b. b && eqb (i / k % 2) 0) hlt)
+        | inr ge ↦
+            let h1 = test_bit_of_lt-two-pow 64 mask i hm ge in
+            let hf : ltb i 64 ≡ false = (ltb-eq-false_iff i 64).1 (omega only (ge)) in
+            h1 ∙ sym (ap (λ b. b && eqb (i / k % 2) 0) hf) ]
+
+abbrev pub swar_step : ℕ → ℕ → ℕ → ℕ
+swar_step k mask x =
+    bit_or ((bit_and x mask * 2 ^ k) % 2 ^ 64) (bit_and (x / 2 ^ k) mask)
+
+abbrev pub flip_idx : ℕ → ℕ → ℕ
+flip_idx k i = cond (eqb (i / k % 2) 0) (i + k) (i - k)
+
+pub swar_step_bit : (k mask x i : ℕ)
+    → 0 < k
+    → ((j : ℕ) → test_bit mask j ≡ (ltb j 64 && eqb (j / k % 2) 0))
+    → i < 64
+    → test_bit (swar_step k mask x) i ≡ test_bit x (flip_idx k i)
+swar_step_bit k mask x i hk hmask hi =
+    let hor = test_bit-bit_or ((bit_and x mask * 2 ^ k) % 2 ^ 64) (bit_and (x / 2 ^ k) mask) i in
+    let hmod = test_bit-mod-two-pow 64 (bit_and x mask * 2 ^ k) i in
+    let hmul = test_bit-mul-two-pow k (bit_and x mask) i in
+    let hand_l = test_bit-bit_and x mask (i - k) in
+    let hand_r = test_bit-bit_and (x / 2 ^ k) mask i in
+    let hdiv = test_bit-div-two-pow k x i in
+    let hm_i = hmask i in
+    let hm_ik = hmask (i - k) in
+    let h_expand : test_bit (swar_step k mask x) i
+        ≡ ((ltb i 64 && (leb k i && (test_bit x (i - k) && (ltb (i - k) 64 && eqb ((i - k) / k % 2) 0))))
+           || (test_bit x (k + i) && (ltb i 64 && eqb (i / k % 2) 0))) =
+        grind only (hor, hmod, hmul, hand_l, hand_r, hdiv, hm_i, hm_ik) in
+    let hsub_par : k ≤ i → (i - k) / k + 1 ≡ i / k = λ hle.
+        let q : ℕ = (i - k) / k in
+        let r : ℕ = (i - k) % k in
+        let hi_eq : i ≡ (q + 1) * k + r = omega only (hk, hle) in
+        let hr_lt : r < k = omega only (hk) in
+        grind only (hi_eq, hr_lt, hk) in
+    let hki : k + i ≡ i + k = omega in
+    h_expand ∙ grind only (hi, hk, hsub_par, hki,
+                         ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff, leb-eq-false_iff)
+
+pub swar_step_lt : (k mask x : ℕ) → mask < 2 ^ 64 → swar_step k mask x < 2 ^ 64
+swar_step_lt k mask x hm =
+    let hl : (bit_and x mask * 2 ^ k) % 2 ^ 64 < 2 ^ 64 = omega only (two-pow-pos 64) in
+    let hr : bit_and (x / 2 ^ k) mask < 2 ^ 64 =
+        let h1 : bit_and (x / 2 ^ k) mask ≤ mask = grind only (with_powers) in
+        omega only (h1, hm) in
+    bit_or-lt-two-pow 64 ((bit_and x mask * 2 ^ k) % 2 ^ 64) (bit_and (x / 2 ^ k) mask) hl hr
+
+pub swar_step_bit_ge : (k mask x i : ℕ)
+    → mask < 2 ^ 64 → 64 ≤ i
+    → test_bit (swar_step k mask x) i ≡ false
+swar_step_bit_ge k mask x i hm hge =
+    test_bit_of_lt-two-pow 64 (swar_step k mask x) i (swar_step_lt k mask x hm) hge
+
+-- Reflective check that flipping bits 32,16,8,4,2,1 sends every i < 64 to 63 - i.
+abbrev pub check_flip_comp : ℕ → Bool
+check_flip_comp zero = true
+check_flip_comp (suc n) =
+    eqb (flip_idx 1 (flip_idx 2 (flip_idx 4 (flip_idx 8 (flip_idx 16 (flip_idx 32 n)))))) (63 - n)
+    && check_flip_comp n
+
+pub check_flip_comp_sound : (n i : ℕ) → check_flip_comp n ≡ true → i < n
+    → flip_idx 1 (flip_idx 2 (flip_idx 4 (flip_idx 8 (flip_idx 16 (flip_idx 32 i))))) ≡ 63 - i
+check_flip_comp_sound zero i _ hi = absurd (omega only (hi))
+check_flip_comp_sound (suc n) i hc hi =
+    let hpair : (eqb (flip_idx 1 (flip_idx 2 (flip_idx 4 (flip_idx 8 (flip_idx 16 (flip_idx 32 n)))))) (63 - n) ≡ true)
+                × (check_flip_comp n ≡ true) = grind only (hc) in
+    let hcases : (i < n) ⊎ (i ≡ n) = omega only (hi) in
+    elim hcases
+        [ inl lt ↦ check_flip_comp_sound n i hpair.1 lt
+        | inr eq ↦ rw eq (grind only (hpair.0)) ]
+
+-- Pure check that flip_idx k keeps indices < 64 when k ∈ {1,2,4,8,16,32}.
+abbrev pub check_flip_lt64 : ℕ → ℕ → Bool
+check_flip_lt64 _ zero = true
+check_flip_lt64 k (suc n) = ltb (flip_idx k n) 64 && check_flip_lt64 k n
+
+pub check_flip_lt64_sound : (k n i : ℕ) → check_flip_lt64 k n ≡ true → i < n → flip_idx k i < 64
+check_flip_lt64_sound _ zero i _ hi = absurd (omega only (hi))
+check_flip_lt64_sound k (suc n) i hc hi =
+    let hpair : (ltb (flip_idx k n) 64 ≡ true) × (check_flip_lt64 k n ≡ true) = grind only (hc) in
+    let hcases : (i < n) ⊎ (i ≡ n) = omega only (hi) in
+    elim hcases
+        [ inl lt ↦ check_flip_lt64_sound k n i hpair.1 lt
+        | inr eq ↦ rw eq ((ltb-eq-true_iff (flip_idx k n) 64).0 hpair.0) ]
+
+pub rev64_swar-returns {𝓁} : rev64_swar-returns-goal {𝓁}
+rev64_swar-returns known =
+    let hm1 = mask_prop_of_check 1 6148914691236517205 omega refl in
+    let hm2 = mask_prop_of_check 2 3689348814741910323 omega refl in
+    let hm4 = mask_prop_of_check 4 1085102592571150095 omega refl in
+    let hm8 = mask_prop_of_check 8 71777214294589695 omega refl in
+    let hm16 = mask_prop_of_check 16 281470681808895 omega refl in
+    let hlt16 : (i : ℕ) → i < 64 → flip_idx 16 i < 64 = λ i. check_flip_lt64_sound 16 64 i refl in
+    let hlt8 : (i : ℕ) → i < 64 → flip_idx 8 i < 64 = λ i. check_flip_lt64_sound 8 64 i refl in
+    let hlt4 : (i : ℕ) → i < 64 → flip_idx 4 i < 64 = λ i. check_flip_lt64_sound 4 64 i refl in
+    let hlt2 : (i : ℕ) → i < 64 → flip_idx 2 i < 64 = λ i. check_flip_lt64_sound 2 64 i refl in
+    let hlt32 : (i : ℕ) → i < 64 → flip_idx 32 i < 64 = λ i. check_flip_lt64_sound 32 64 i refl in
+    let hx1 : known.x1.result ≡ swar_step 1 6148914691236517205 known.args.x = known.x1.is in
+    let hx2 : known.x2.result ≡ swar_step 2 3689348814741910323 known.x1.result = known.x2.is in
+    let hx3 : known.x3.result ≡ swar_step 4 1085102592571150095 known.x2.result = known.x3.is in
+    let hx4 : known.x4.result ≡ swar_step 8 71777214294589695 known.x3.result = known.x4.is in
+    let hx5 : known.x5.result ≡ swar_step 16 281470681808895 known.x4.result = known.x5.is in
+    let res = bit_or ((known.x5.result * 2 ^ 32) % 2 ^ 64) (known.x5.result / 2 ^ 32) in
+    eq_of_test_bit-eq res (bitrev 64 known.args.x) (λ i.
+        let hbr = test_bit_bitrev 64 known.args.x i in
+        let hcases : (i < 64) ⊎ (64 ≤ i) = omega in
+        elim hcases
+            [ inl hi ↦
+                let i32 = flip_idx 32 i in
+                let hi32 : i32 < 64 = hlt32 i hi in
+                let i16 = flip_idx 16 i32 in
+                let hi16 : i16 < 64 = hlt16 i32 hi32 in
+                let i8 = flip_idx 8 i16 in
+                let hi8 : i8 < 64 = hlt8 i16 hi16 in
+                let i4 = flip_idx 4 i8 in
+                let hi4 : i4 < 64 = hlt4 i8 hi8 in
+                let i2 = flip_idx 2 i4 in
+                let hi2 : i2 < 64 = hlt2 i4 hi4 in
+                let i1 = flip_idx 1 i2 in
+                let hstep6 : test_bit res i ≡ test_bit known.x5.result i32 =
+                    let hor = test_bit-bit_or ((known.x5.result * 2 ^ 32) % 2 ^ 64) (known.x5.result / 2 ^ 32) i in
+                    let hmod = test_bit-mod-two-pow 64 (known.x5.result * 2 ^ 32) i in
+                    let hmul = test_bit-mul-two-pow 32 known.x5.result i in
+                    let hdiv = test_bit-div-two-pow 32 known.x5.result i in
+                    let hhalf : (i < 32) ⊎ (32 ≤ i) = omega in
+                    elim hhalf
+                        [ inl hlo ↦
+                            grind only (hor, hmod, hmul, hdiv, hi, hlo,
+                                        ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff, leb-eq-false_iff)
+                        | inr hhi ↦
+                            let hx5_hi : test_bit known.x5.result (32 + i) ≡ false =
+                                test_bit_of_lt-two-pow 64 known.x5.result (32 + i) known.x5.range (omega only (hhi)) in
+                            grind only (hor, hmod, hmul, hdiv, hi, hhi, hx5_hi,
+                                        ltb-eq-true_iff, ltb-eq-false_iff, leb-eq-true_iff, leb-eq-false_iff) ] in
+                let hstep5 : test_bit known.x5.result i32 ≡ test_bit known.x4.result i16 =
+                    ap (λ v. test_bit v i32) hx5 ∙ swar_step_bit 16 281470681808895 known.x4.result i32 omega hm16 hi32 in
+                let hstep4 : test_bit known.x4.result i16 ≡ test_bit known.x3.result i8 =
+                    ap (λ v. test_bit v i16) hx4 ∙ swar_step_bit 8 71777214294589695 known.x3.result i16 omega hm8 hi16 in
+                let hstep3 : test_bit known.x3.result i8 ≡ test_bit known.x2.result i4 =
+                    ap (λ v. test_bit v i8) hx3 ∙ swar_step_bit 4 1085102592571150095 known.x2.result i8 omega hm4 hi8 in
+                let hstep2 : test_bit known.x2.result i4 ≡ test_bit known.x1.result i2 =
+                    ap (λ v. test_bit v i4) hx2 ∙ swar_step_bit 2 3689348814741910323 known.x1.result i4 omega hm2 hi4 in
+                let hstep1 : test_bit known.x1.result i2 ≡ test_bit known.args.x i1 =
+                    ap (λ v. test_bit v i2) hx1 ∙ swar_step_bit 1 6148914691236517205 known.args.x i2 omega hm1 hi2 in
+                let hcomp : i1 ≡ 63 - i = check_flip_comp_sound 64 i refl hi in
+                let hlt_t : ltb i 64 ≡ true = (ltb-eq-true_iff i 64).1 hi in
+                hstep6 ∙ hstep5 ∙ hstep4 ∙ hstep3 ∙ hstep2 ∙ hstep1
+                ∙ ap (test_bit known.args.x) hcomp
+                ∙ sym (hbr ∙ ap (λ b. b && test_bit known.args.x (63 - i)) hlt_t)
+            | inr ge ↦
+                let hl : (known.x5.result * 2 ^ 32) % 2 ^ 64 < 2 ^ 64 = omega only (two-pow-pos 64) in
+                let hr : known.x5.result / 2 ^ 32 < 2 ^ 64 = omega only (known.x5.range) in
+                let hres_lt : res < 2 ^ 64 =
+                    bit_or-lt-two-pow 64 ((known.x5.result * 2 ^ 32) % 2 ^ 64) (known.x5.result / 2 ^ 32) hl hr in
+                let h1 = test_bit_of_lt-two-pow 64 res i hres_lt ge in
+                let hf : ltb i 64 ≡ false = (ltb-eq-false_iff i 64).1 (omega only (ge)) in
+                h1 ∙ sym (hbr ∙ ap (λ b. b && test_bit known.args.x (63 - i)) hf) ])
+
+pub bit_rev_swar_opt-returns {𝓁} : bit_rev_swar_opt-returns-goal {𝓁}
+bit_rev_swar_opt-returns known =
+    elim known.if-w-eq0.branch
+        [ inl z ↦
+            let hz : bitrev 0 known.args.x ≡ 0 = unfold bitrev in refl in
+            rw (z.value-is, z.if-w-eq0.is) (sym hz)
+        | inr nz ↦
+            let hne : ¬ (known.args.w ≡ 0) = nz.if-w-eq0.is in
+            let h64 : nz.rev64_swar.result ≡ bitrev 64 known.args.x = nz.rev64_swar.ensures.value in
+            let hdiv_eq : nz.rev64_swar.result / 2 ^ (64 - known.args.w)
+                          ≡ bitrev 64 known.args.x / 2 ^ (64 - known.args.w) =
+                ap (λ v. v / 2 ^ (64 - known.args.w)) h64 in
+            let heq = eq_of_test_bit-eq
+                (bitrev 64 known.args.x / 2 ^ (64 - known.args.w))
+                (bitrev known.args.w known.args.x)
+                (λ i.
+                    let h1 = test_bit-div-two-pow (64 - known.args.w) (bitrev 64 known.args.x) i in
+                    let h2 = test_bit_bitrev 64 known.args.x (64 - known.args.w + i) in
+                    let h3 = test_bit_bitrev known.args.w known.args.x i in
+                    grind only (h1, h2, h3, known.requires, hne, ltb-eq-true_iff, ltb-eq-false_iff)) in
+            nz.value-is ∙ hdiv_eq ∙ heq ]
+
+pub bit_rev_perm_opt-perm_loop-preserved {𝓁} : bit_rev_perm_opt-perm_loop-preserved-goal {𝓁}
+bit_rev_perm_opt-perm_loop-preserved known =
+    let hinv = known.perm_loop.invariant in
+    (omega, hinv.1, grind (lengths),
+     λ j hj.
+        let hcases : (j < known.perm_loop.k) ⊎ (j ≡ known.perm_loop.k) = omega only (hj, known.k.is) in
+        elim hcases
+            [ inl lt ↦ grind (elements, hinv.3 j lt)
+            | inr eq ↦ grind (elements, known.bit_rev_swar_opt-out.ensures.value, eq) ])

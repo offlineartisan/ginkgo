@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting paired proved `ginkgo_base` and `ginkgo_opt` bit-reversal kernels.
+
+use ginkgo_base::{bit_rev_div_base, bit_rev_perm_base};
+use ginkgo_opt::{bit_rev_perm_opt, bit_rev_swar_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ginkgo_rattle_bit_rev_div_base(x: u64, w: u32) -> u64
+    requires { w ≤ 62 }
+{
+    bit_rev_div_base(x, w)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ginkgo_rattle_bit_rev_swar_opt(x: u64, w: u32) -> u64
+    requires { w ≤ 62 }
+{
+    bit_rev_swar_opt(x, w)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ginkgo_rattle_bit_rev_perm_base(out: &mut [u64], w: u32)
+    requires { (w ≤ 24) × (length out.old ≤ 2 ^ w) }
+{
+    bit_rev_perm_base(out, w);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ginkgo_rattle_bit_rev_perm_opt(out: &mut [u64], w: u32)
+    requires { (w ≤ 24) × (length out.old ≤ 2 ^ w) }
+{
+    bit_rev_perm_opt(out, w);
+}
